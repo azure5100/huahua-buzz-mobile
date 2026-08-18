@@ -12,6 +12,13 @@
 > affiliated with or endorsed by the upstream project.
 >
 > Full README under construction — see the upstream README below.
+>
+> **Debug-only private relay patch:** this repository carries a small local
+> patch that lets a *debug* build connect to a relay on the local network
+> (LAN IPs, plaintext `ws://`) when compiled with
+> `--dart-define=ALLOW_PRIVATE_RELAY=true`. The allowance is compile-time
+> opt-in and guarded by `kDebugMode`; release builds are never relaxed and
+> keep strict validation of relay URLs.
 
 Flutter mobile client for Buzz.
 

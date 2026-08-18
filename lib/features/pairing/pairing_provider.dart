@@ -11,6 +11,7 @@ import '../../shared/auth/auth.dart';
 import '../../shared/crypto/ecdh.dart';
 import '../../shared/crypto/nip44.dart';
 import '../../shared/relay/relay.dart';
+import '../../shared/relay/relay_validation.dart';
 import 'pairing_crypto.dart';
 import 'pairing_socket.dart';
 
@@ -670,7 +671,7 @@ class PairingNotifier extends Notifier<PairingState> {
     }
 
     final ip = Uri.tryParse('http://$host')?.host ?? host;
-    if (_isPrivateHost(ip)) {
+    if (_isPrivateHost(ip) && !(kDebugMode && allowPrivateRelayOverride)) {
       throw const FormatException(
         'Relay URL cannot target private network addresses',
       );

@@ -2,11 +2,21 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+/// Compile-time opt-in (`--dart-define=ALLOW_PRIVATE_RELAY=true`) that lets a
+/// debug build talk to a relay on the local network. When set, validation
+/// below also accepts plaintext `ws://` and private-network destinations
+/// (RFC1918 LAN IPs such as 192.168.x.x). Off by default; the `kDebugMode`
+/// guard means release builds are never relaxed.
+const bool allowPrivateRelayOverride = bool.fromEnvironment(
+  'ALLOW_PRIVATE_RELAY',
+);
+
 /// Validates an untrusted relay origin before the mobile app connects to it.
 ///
 /// Production relay URLs must use TLS and may not contain local or otherwise
 /// non-public IP literals. Debug builds retain plaintext localhost support for
-/// local development, but other non-public destinations remain blocked.
+/// local development. Private-network destinations stay blocked unless the
+/// build opted into [allowPrivateRelayOverride] (debug builds only).
 void validateInviteRelayUri(
   Uri uri, {
   bool allowInsecureLocalhost = kDebugMode,
@@ -53,7 +63,8 @@ void validateInviteRelayUri(
     }
   }
   if (address != null) {
-    if (!_isPublicAddress(address)) {
+    if (!(kDebugMode && allowPrivateRelayOverride) &&
+        !_isPublicAddress(address)) {
       throw const FormatException(
         'Relay URL cannot target non-public network addresses',
       );

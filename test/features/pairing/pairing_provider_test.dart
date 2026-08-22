@@ -6,6 +6,11 @@ import 'package:buzz/features/pairing/pairing_provider.dart';
 import 'package:buzz/features/pairing/pairing_socket.dart';
 import 'package:buzz/shared/auth/auth.dart';
 
+/// True when the test run passes `--dart-define=ALLOW_PRIVATE_RELAY=true`
+/// (mirrors the app's override gate for private relay addresses).
+const bool allowPrivateRelayOverride =
+    bool.fromEnvironment('ALLOW_PRIVATE_RELAY');
+
 /// Tests for [PairingNotifier]'s legacy `buzz://` payload parsing and
 /// SSRF-prevention validation.
 ///
@@ -23,6 +28,8 @@ import 'package:buzz/shared/auth/auth.dart';
 ///     wrong shape (non-object, missing fields, missing nsec), and SSRF
 ///     guards (private IPs, non-http schemes).
 ///   - `reset()` returning to idle from an error state.
+///   - M2 security-fix matrix: NIP-AB relay validation (F1) and legacy
+///     payload address classification (F2).
 void main() {
   group('PairingNotifier', () {
     late ProviderContainer container;
@@ -143,7 +150,14 @@ void main() {
         await container.read(pairingProvider.notifier).pair(code);
         final state = container.read(pairingProvider);
         expect(state.status, PairingStatus.error, reason: 'should reject $ip');
-        expect(state.errorMessage, contains('private network'));
+        if (allowPrivateRelayOverride) {
+          // Override admits private addresses in debug builds — validation
+          // passes and the flow proceeds until the missing-nsec check.
+          // (Legacy-path counterpart of matrix case F1-4.)
+          expect(state.errorMessage, contains('missing nsec'));
+        } else {
+          expect(state.errorMessage, contains('private network'));
+        }
         container.read(pairingProvider.notifier).reset();
       }
     });
@@ -181,6 +195,177 @@ void main() {
       expect(container.read(pairingProvider).status, PairingStatus.idle);
     });
   });
+
+  group('M2 F1: NIP-AB relay validation (QR SSRF)', () {
+    ProviderContainer? container;
+    String? capturedWsUrl;
+
+    ProviderContainer createWithConnectedSocket() {
+      capturedWsUrl = null;
+      container?.dispose();
+      final notifier = PairingNotifier(
+        socketFactory: ({
+          required wsUrl,
+          required ephemeralPrivkey,
+          required onMessage,
+          required void Function(Object? error) onDisconnected,
+        }) {
+          capturedWsUrl = wsUrl;
+          return _ConnectedSocket(
+            wsUrl: wsUrl,
+            ephemeralPrivkey: ephemeralPrivkey,
+            onMessage: onMessage,
+            onDisconnected: onDisconnected,
+          );
+        },
+      );
+      container = ProviderContainer(
+        overrides: [pairingProvider.overrideWith(() => notifier)],
+      );
+      return container!;
+    }
+
+    tearDown(() {
+      container?.read(pairingProvider.notifier).reset();
+      container?.dispose();
+      container = null;
+    });
+
+    test('F1-1: rejects private IPv4 relay (no override)', () async {
+      for (final relay in ['ws://10.0.0.1', 'wss://192.168.1.5']) {
+        // When the override define is set, wss://192.168.1.5 becomes valid —
+        // covered by F1-4 instead.
+        if (relay == 'wss://192.168.1.5' && allowPrivateRelayOverride) {
+          continue;
+        }
+        final c = createWithConnectedSocket();
+        await c.read(pairingProvider.notifier).pair(_encodeNipAbCode(relay));
+        final state = c.read(pairingProvider);
+        expect(state.status, PairingStatus.error, reason: 'should reject $relay');
+        expect(state.errorMessage, contains('Invalid pairing code'));
+        expect(capturedWsUrl, isNull, reason: 'must fail before connecting');
+      }
+    });
+
+    test('F1-2: rejects non-TLS relay for non-localhost (no override)',
+        () async {
+      final c = createWithConnectedSocket();
+      await c.read(pairingProvider.notifier).pair(_encodeNipAbCode('ws://relay.example.com'));
+      final state = c.read(pairingProvider);
+      expect(state.status, PairingStatus.error);
+      expect(state.errorMessage, contains('Invalid pairing code'));
+      expect(capturedWsUrl, isNull);
+    });
+
+    test('F1-3: accepts public WSS relay and enters connection flow', () async {
+      final c = createWithConnectedSocket();
+      await c.read(pairingProvider.notifier).pair(_encodeNipAbCode('wss://relay.example.com'));
+      final state = c.read(pairingProvider);
+      expect(state.status, PairingStatus.confirmingSas,
+          reason: 'validation passes and pairing proceeds');
+      expect(capturedWsUrl, 'wss://relay.example.com');
+      expect(state.sasCode, isNotNull);
+    });
+
+    test('F1-4: ALLOW_PRIVATE_RELAY override admits private relay (debug)',
+        () async {
+      if (!allowPrivateRelayOverride) {
+        markTestSkipped(
+            'requires --dart-define=ALLOW_PRIVATE_RELAY=true (run matrix in override mode)');
+        return;
+      }
+      final c = createWithConnectedSocket();
+      await c.read(pairingProvider.notifier).pair(_encodeNipAbCode('wss://192.168.1.5'));
+      final state = c.read(pairingProvider);
+      expect(state.status, PairingStatus.confirmingSas,
+          reason: 'override admits private address in debug');
+      expect(capturedWsUrl, 'wss://192.168.1.5');
+    });
+
+    test('F1-5: rejects non-origin forms (path/query) regardless of scheme',
+        () async {
+      for (final relay in [
+        'wss://relay.example.com/ws',
+        'wss://relay.example.com?x=1',
+      ]) {
+        final c = createWithConnectedSocket();
+        await c.read(pairingProvider.notifier).pair(_encodeNipAbCode(relay));
+        final state = c.read(pairingProvider);
+        expect(state.status, PairingStatus.error, reason: 'should reject $relay');
+        expect(state.errorMessage, contains('Invalid pairing code'));
+        expect(capturedWsUrl, isNull);
+      }
+    });
+  });
+
+  group('M2 F2: legacy payload rejects private/ambiguous addresses', () {
+    late ProviderContainer container;
+
+    setUp(() {
+      container = ProviderContainer(
+        overrides: [
+          authProvider.overrideWith(() => FakeAuthNotifier()),
+        ],
+      );
+    });
+
+    tearDown(() => container.dispose());
+
+    test('F2-1: rejects 0.0.0.0', () async {
+      final code = _encodePairingCode(relayUrl: 'https://0.0.0.0');
+      await container.read(pairingProvider.notifier).pair(code);
+      final state = container.read(pairingProvider);
+      expect(state.status, PairingStatus.error);
+      expect(state.errorMessage, contains('Invalid pairing code'));
+    });
+
+    test('F2-2: rejects IPv6 ULA [fc00::1]', () async {
+      final code = _encodePairingCode(relayUrl: 'https://[fc00::1]');
+      await container.read(pairingProvider.notifier).pair(code);
+      final state = container.read(pairingProvider);
+      expect(state.status, PairingStatus.error);
+      expect(state.errorMessage, contains('Invalid pairing code'));
+    });
+
+    test('F2-3: rejects IPv6 link-local [fe80::1]', () async {
+      final code = _encodePairingCode(relayUrl: 'https://[fe80::1]');
+      await container.read(pairingProvider.notifier).pair(code);
+      final state = container.read(pairingProvider);
+      expect(state.status, PairingStatus.error);
+      expect(state.errorMessage, contains('Invalid pairing code'));
+    });
+
+    test('F2-4: rejects legacy integer form https://2130706433', () async {
+      final code = _encodePairingCode(relayUrl: 'https://2130706433');
+      await container.read(pairingProvider.notifier).pair(code);
+      final state = container.read(pairingProvider);
+      expect(state.status, PairingStatus.error);
+      expect(state.errorMessage, contains('Invalid pairing code'));
+    });
+
+    test('F2-5: rejects shortened form https://127.1', () async {
+      final code = _encodePairingCode(relayUrl: 'https://127.1');
+      await container.read(pairingProvider.notifier).pair(code);
+      final state = container.read(pairingProvider);
+      expect(state.status, PairingStatus.error);
+      expect(state.errorMessage, contains('Invalid pairing code'));
+    });
+
+    test('F2-6: rejects hex form https://0x7f000001', () async {
+      final code = _encodePairingCode(relayUrl: 'https://0x7f000001');
+      await container.read(pairingProvider.notifier).pair(code);
+      final state = container.read(pairingProvider);
+      expect(state.status, PairingStatus.error);
+      expect(state.errorMessage, contains('Invalid pairing code'));
+    });
+  });
+}
+
+/// Encode a NIP-AB pairing URI (the shape a QR code carries).
+String _encodeNipAbCode(String relayWsUrl) {
+  return 'nostrpair://62287897da61e3fa294b4570575f7db8bea147d6631150f2e4656714c645fb1e'
+      '?secret=abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789'
+      '&relay=${Uri.encodeComponent(relayWsUrl)}&v=1';
 }
 
 /// Encode a credentials payload the same way the desktop app would.
@@ -240,4 +425,21 @@ class _DisconnectingSocket extends PairingSocket {
   Future<void> connect() async {
     disconnectCallback(Exception('Connection closed'));
   }
+}
+
+/// A [PairingSocket] that reaches the connected state without touching the
+/// network, for exercising the NIP-AB flow past relay validation.
+class _ConnectedSocket extends PairingSocket {
+  _ConnectedSocket({
+    required super.wsUrl,
+    required super.ephemeralPrivkey,
+    required super.onMessage,
+    required super.onDisconnected,
+  });
+
+  @override
+  Future<void> connect() async {}
+
+  @override
+  bool get isConnected => true;
 }

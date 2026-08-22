@@ -46,7 +46,7 @@ flutter run --dart-define=ALLOW_PRIVATE_RELAY=true
 ```
 
 - Guarded by `kDebugMode` — **release builds are never relaxed**, and the switch has no effect there.
-- When enabled, relay validation additionally accepts plaintext `ws://` and private-network destinations (RFC 1918 LAN IPs).
+- When enabled, relay validation additionally accepts private-network destinations (RFC 1918 LAN IPs). The `wss://` requirement for non-localhost relays still applies — plaintext `ws://` remains restricted to localhost.
 - Off by default. Not intended for production or distribution.
 
 Details: [docs/PAIRING.md](docs/PAIRING.md) → "Private / self-hosted relays".

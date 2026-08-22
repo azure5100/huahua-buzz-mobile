@@ -22,11 +22,13 @@ Both carry the relay address(es) the app will connect to, plus the pairing paylo
 
 Before connecting, the app validates every relay URL from the pairing code:
 
-| Build | `wss://` public host | `wss://`/`ws://` localhost | `ws://` or RFC 1918 LAN IP (e.g. `192.168.x.x`) |
+| Build | `wss://` public host | `wss://`/`ws://` localhost | RFC 1918 LAN IP (e.g. `192.168.x.x`) |
 |---|---|---|---|
 | Release | ✅ allowed | ❌ blocked | ❌ blocked |
 | Debug | ✅ allowed | ✅ allowed (local dev) | ❌ blocked |
-| Debug + `ALLOW_PRIVATE_RELAY=true` | ✅ allowed | ✅ allowed | ✅ allowed |
+| Debug + `ALLOW_PRIVATE_RELAY=true` | ✅ allowed | ✅ allowed | ✅ allowed (`wss://` only) |
+
+The switch relaxes the private-address check only — non-localhost relays must still be `wss://`, so a LAN relay needs TLS (e.g. `wss://192.168.x.x:…`), not plaintext `ws://`.
 
 Additional rules that always apply:
 
@@ -41,13 +43,13 @@ To pair a debug build with a relay on your local network (for example, a self-ho
 flutter run --dart-define=ALLOW_PRIVATE_RELAY=true
 ```
 
-This opt-in only exists in debug builds (`kDebugMode`-gated) — release builds always enforce the strict rules above. The switch is intended for local development and LAN testing, not for distributing builds to other people.
+This opt-in only exists in debug builds (`kDebugMode`-gated) — release builds always enforce the strict rules above. The LAN relay must be reachable over TLS: plaintext `ws://` remains localhost-only, so use a `wss://` endpoint (for example, behind a TLS reverse proxy). The switch is intended for local development and LAN testing, not for distributing builds to other people.
 
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| "Relay URL must use WSS" | The pairing code points at a plaintext `ws://` host and this is a release build (or the switch is off) | Use a `wss://` relay, or run a debug build with `ALLOW_PRIVATE_RELAY=true` |
+| "Relay URL must use WSS" | The pairing code points at a plaintext `ws://` host (non-localhost) | Use a `wss://` relay — the switch relaxes the private-address check, not the `wss://` requirement |
 | "Relay URL must be an origin" | The relay URL has a path/query/fragment | Use the bare origin, e.g. `wss://relay.example.com` |
 | Pairing hangs on "connecting" | Relay is unreachable from the phone's network | Check the phone is on the same network (LAN relay) or has internet access; verify the relay is up |
 | SAS codes don't match | Someone/something is between the two devices | **Do not confirm.** Regenerate the pairing code and retry |

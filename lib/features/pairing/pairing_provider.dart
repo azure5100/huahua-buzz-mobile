@@ -178,6 +178,14 @@ class PairingNotifier extends Notifier<PairingState> {
 
       final relayWsUrl = qr.relays.first;
 
+      // QR codes are untrusted input: validate the relay before connecting.
+      // Release builds require WSS + public addresses; debug keeps localhost
+      // support, and private addresses stay gated by ALLOW_PRIVATE_RELAY.
+      validateInviteRelayUri(
+        Uri.parse(relayWsUrl),
+        allowInsecureLocalhost: kDebugMode,
+      );
+
       // 2. Generate ephemeral keypair.
       final keychain = nostr.Keys.generate();
       _ephemeralPrivkey = keychain.secret;

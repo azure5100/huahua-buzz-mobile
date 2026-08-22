@@ -4,9 +4,10 @@ import 'package:flutter/foundation.dart';
 
 /// Compile-time opt-in (`--dart-define=ALLOW_PRIVATE_RELAY=true`) that lets a
 /// debug build talk to a relay on the local network. When set, validation
-/// below also accepts plaintext `ws://` and private-network destinations
-/// (RFC1918 LAN IPs such as 192.168.x.x). Off by default; the `kDebugMode`
-/// guard means release builds are never relaxed.
+/// below also accepts private-network destinations (RFC1918 LAN IPs such as
+/// 192.168.x.x). Plaintext `ws://` remains restricted to localhost — the WSS
+/// requirement for non-localhost relays is not relaxed by this flag. Off by
+/// default; the `kDebugMode` guard means release builds are never relaxed.
 const bool allowPrivateRelayOverride = bool.fromEnvironment(
   'ALLOW_PRIVATE_RELAY',
 );
@@ -46,7 +47,7 @@ void validateInviteRelayUri(
   }
 
   final address = InternetAddress.tryParse(host);
-  if (_looksLikeNumericAddress(host)) {
+  if (looksLikeNumericAddress(host)) {
     // Only canonical dotted-decimal IPv4 is accepted. Ambiguous legacy forms
     // such as a single integer, hexadecimal, shortened components, or leading
     // zeroes have varied interpretation across URI/network stacks.
@@ -64,7 +65,7 @@ void validateInviteRelayUri(
   }
   if (address != null) {
     if (!(kDebugMode && allowPrivateRelayOverride) &&
-        !_isPublicAddress(address)) {
+        !isPublicAddress(address)) {
       throw const FormatException(
         'Relay URL cannot target non-public network addresses',
       );
@@ -77,7 +78,7 @@ void validateInviteRelayUri(
   // address pinning in the networking layer.
 }
 
-bool _looksLikeNumericAddress(String host) {
+bool looksLikeNumericAddress(String host) {
   if (RegExp(r'^\d+$').hasMatch(host) ||
       RegExp(r'^0x[0-9a-f]+$', caseSensitive: false).hasMatch(host)) {
     return true;
@@ -91,7 +92,7 @@ bool _looksLikeNumericAddress(String host) {
       );
 }
 
-bool _isPublicAddress(InternetAddress address) {
+bool isPublicAddress(InternetAddress address) {
   final bytes = address.rawAddress;
   if (address.type == InternetAddressType.IPv4) {
     return !_isNonPublicIpv4(bytes);

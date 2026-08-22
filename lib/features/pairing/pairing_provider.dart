@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -678,28 +679,32 @@ class PairingNotifier extends Notifier<PairingState> {
       return;
     }
 
-    final ip = Uri.tryParse('http://$host')?.host ?? host;
-    if (_isPrivateHost(ip) && !(kDebugMode && allowPrivateRelayOverride)) {
+    if (looksLikeNumericAddress(host)) {
+      // Ambiguous legacy forms (single integer, hex, shortened components,
+      // leading zeroes) are interpreted differently across URI/network
+      // stacks; only canonical dotted-decimal IPv4 is accepted.
+      final ipv4Parts = host.split('.');
+      final hasLeadingZero = ipv4Parts.any(
+        (part) => part.length > 1 && part.startsWith('0'),
+      );
+      final address = InternetAddress.tryParse(host);
+      if (address == null ||
+          address.type != InternetAddressType.IPv4 ||
+          address.address != host ||
+          ipv4Parts.length != 4 ||
+          hasLeadingZero) {
+        throw const FormatException('Relay URL contains an invalid IP address');
+      }
+    }
+
+    final address = InternetAddress.tryParse(host);
+    if (address != null &&
+        !isPublicAddress(address) &&
+        !(kDebugMode && allowPrivateRelayOverride)) {
       throw const FormatException(
         'Relay URL cannot target private network addresses',
       );
     }
-  }
-
-  static bool _isPrivateHost(String host) {
-    final parts = host.split('.');
-    if (parts.length != 4) return false;
-    final octets = parts.map(int.tryParse).toList();
-    if (octets.any((o) => o == null)) return false;
-
-    final a = octets[0]!;
-    final b = octets[1]!;
-
-    if (a == 10) return true;
-    if (a == 172 && b >= 16 && b <= 31) return true;
-    if (a == 192 && b == 168) return true;
-    if (a == 169 && b == 254) return true;
-    return false;
   }
 }
 

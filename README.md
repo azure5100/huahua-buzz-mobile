@@ -1,120 +1,64 @@
-# Buzz Mobile
+# huahua-buzz-mobile
 
-> **huahua-buzz-mobile** — standalone public repository of Buzz Mobile for
-> Android, the Flutter mobile client for Buzz (a Nostr-based messaging
-> platform for human–agent collaboration).
->
-> Imported from the `mobile/` directory of
-> [block/buzz](https://github.com/block/buzz) (Apache-2.0). Baseline:
-> snapshot of upstream `main` at commit `7ff5fc31` (2026-08-02), within
-> the verified range `85edc0572a`–`ce56e34411`. Maintained by
-> [azure5100](https://github.com/azure5100). This repository is not
-> affiliated with or endorsed by the upstream project.
->
-> Full README under construction — see the upstream README below.
->
-> **Debug-only private relay patch:** this repository carries a small local
-> patch that lets a *debug* build connect to a relay on the local network
-> (LAN IPs, plaintext `ws://`) when compiled with
-> `--dart-define=ALLOW_PRIVATE_RELAY=true`. The allowance is compile-time
-> opt-in and guarded by `kDebugMode`; release builds are never relaxed and
-> keep strict validation of relay URLs.
+**Buzz Mobile for Android** — the Flutter mobile client for [Buzz](https://github.com/block/buzz), a Nostr-based messaging platform for human–agent collaboration.
 
-Flutter mobile client for Buzz.
+> **huahua出品** · Maintained by [azure5100](https://github.com/azure5100)
 
-## Setup
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+
+## What is this?
+
+Buzz Mobile puts your Buzz communities in your pocket: channels, DMs, activity feed, forums, profiles, and agent activity — the same relay-backed experience as the desktop app, on your phone. Pair it with any Buzz community by scanning a QR code, and your identity follows you (NIP-44 encrypted, stored in the OS secure keystore).
+
+## Quick start
 
 ```bash
-cd mobile
 flutter pub get
+flutter run          # debug build on a connected device/emulator
 ```
 
-## Run
+Requires Flutter 3.41.x / Dart 3.11.x. See [docs/BUILDING.md](docs/BUILDING.md) for full build and release-signing instructions, and [docs/PAIRING.md](docs/PAIRING.md) to connect your phone to a community.
+
+## Features
+
+- **Channels & DMs** — threaded chat, image/video sharing, link previews, agent activity
+- **QR pairing** — scan a pairing code from the Buzz desktop app; SAS-verified end-to-end handshake
+- **Identity & security** — NIP-44 encrypted Nostr identity, stored in Android Keystore / iOS Keychain
+- **Catppuccin theming** — light (Latte) and dark (Macchiato), matching the desktop client
+- **Pulse / forum / search** — full community surface, not a read-only viewer
+
+## Origin
+
+This repository is a fork of the `mobile/` directory of [block/buzz](https://github.com/block/buzz) (Apache-2.0). The import baseline is upstream commit `7ff5fc31` (2026-08-02, "feat(acp): deliver system prompt via _meta.systemPrompt (#4395)") — a `main`-branch snapshot, not the `v0.4.11` tag. Local changes:
+
+| Change | Commit intent | Notes |
+|---|---|---|
+| Import baseline | Upstream `mobile/` tree at commit `7ff5fc31` (2026-08-02) | No functional change |
+| `gpt_markdown` pinned to `1.1.6` | Reproducible builds | Locks a dependency that upstream ranges |
+| Private-relay pairing switch | Debug-only opt-in | See below |
+
+### Private-relay switch (debug builds only)
+
+Upstream Buzz Mobile only connects to public `wss://` relays. This repo adds a compile-time switch so a **debug** build can pair with a relay on your local network (e.g. a self-hosted Buzz relay):
 
 ```bash
-# From repo root (recommended — starts Docker, relay, and simulator):
-just mobile-dev
-
-# Direct (requires services and relay already running):
-cd mobile && flutter run
+flutter run --dart-define=ALLOW_PRIVATE_RELAY=true
 ```
 
-### Worktree-aware debug identity
+- Guarded by `kDebugMode` — **release builds are never relaxed**, and the switch has no effect there.
+- When enabled, relay validation additionally accepts plaintext `ws://` and private-network destinations (RFC 1918 LAN IPs).
+- Off by default. Not intended for production or distribution.
 
-Debug builds produced from a git worktree get a unique app identifier keyed
-to the **worktree directory name** (`com.buzz.buzzMobile.<slug>` on iOS,
-`xyz.block.buzz.mobile.<slug>` on Android) plus a display-only branch label
-in the app name (`Buzz (my-branch)`, or a short SHA when the worktree is
-detached). Because the identifier follows the directory rather than the
-branch, one worktree keeps exactly one installed app — and its login state —
-across branch switches, and builds from multiple worktrees install side by
-side, mirroring the desktop dev experience. Release and profile builds
-always keep the production identity and name.
+Details: [docs/PAIRING.md](docs/PAIRING.md) → "Private / self-hosted relays".
 
-`just mobile-dev` and `just mobile-build-android` apply this automatically by
-running `scripts/mobile-worktree-overrides.sh`, which writes two gitignored
-files:
+## Documentation
 
-- `mobile/ios/Flutter/WorktreeOverrides.xcconfig` (included by Debug builds
-  only; a developer's `AppOverrides.xcconfig` is included after it, so
-  app-specific overrides like a personal `BUNDLE_IDENTIFIER` for device
-  signing always win)
-- `mobile/android/worktree.properties` (read by the debug build type only)
+| Doc | What it covers |
+|---|---|
+| [docs/BUILDING.md](docs/BUILDING.md) | Environment setup, Android builds, release signing, APK output |
+| [docs/PAIRING.md](docs/PAIRING.md) | QR / code pairing, relay URL rules, SAS verification, troubleshooting |
+| [NOTICE.md](NOTICE.md) | Attribution, local modifications, license statement |
 
-For direct Xcode / Android Studio / `flutter run` development, run
-`./scripts/mobile-worktree-overrides.sh` from the repo root once per branch
-switch to refresh the display label (the install identity never changes);
-the persisted files are then picked up by any subsequent build. In the main
-checkout the script is a no-op that removes stale override files, restoring
-the plain `Buzz` identity.
+## License
 
-To remove leftover worktree-suffixed installs from booted iOS simulators and
-connected Android emulators, run `just mobile-clean` (add `--dry-run` via
-`./scripts/mobile-worktree-clean.sh --dry-run` to preview). Production
-installs are never touched.
-
-## Checks
-
-```bash
-dart format --output=none --set-exit-if-changed .
-flutter analyze
-flutter test
-```
-
-Or from the repo root: `just mobile-check` and `just mobile-test`.
-
-## Android release signing
-
-Android release builds fail unless all upload-key inputs are supplied through the
-environment:
-
-- `BUZZ_ANDROID_UPLOAD_KEYSTORE_PATH`: path to a CI-vended keystore file
-- `BUZZ_ANDROID_UPLOAD_KEYSTORE_PASSWORD`
-- `BUZZ_ANDROID_UPLOAD_KEY_ALIAS`
-- `BUZZ_ANDROID_UPLOAD_KEY_PASSWORD`
-
-The keystore path must be absolute, and the keystore must remain outside the
-repository. Development and debug builds do not require these variables.
-
-Release pipelines that sign through the central APK Signer service instead of
-a local upload keystore must set `BUZZ_ANDROID_RELEASE_SIGNING=external`. That
-mode produces an unsigned release bundle and refuses to run if any
-`BUZZ_ANDROID_UPLOAD_*` value is also set.
-
-## Architecture
-
-```
-lib/
-├── main.dart              # Entry point, Riverpod bootstrap
-├── app.dart               # MaterialApp with theme
-├── shared/
-│   └── theme/             # Catppuccin light/dark, spacing tokens, extensions
-└── features/
-    └── home/              # Placeholder home surface
-```
-
-- **State management:** Riverpod + Hooks (`HookConsumerWidget`)
-- **Theme:** Catppuccin Latte (light) / Macchiato (dark) — matches desktop
-- **Spacing:** `Grid` tokens for consistent spacing
-- **Linting:** `flutter_lints` + `riverpod_lint` via `custom_lint`
-- **Feature isolation:** No cross-feature imports except `shared/`
+Apache-2.0 — see [LICENSE](LICENSE). Based on [block/buzz](https://github.com/block/buzz); attribution and modification history in [NOTICE.md](NOTICE.md).
